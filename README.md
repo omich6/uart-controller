@@ -1,9 +1,9 @@
 
 # UART Controller
 
-A UART controller written in Verilog with independent transmit and
-receive FIFOs. The controller handles serial communication, buffers
-incoming and outgoing data, and detects framing errors and RX overruns.
+A UART controller implemented in Verilog with independent TX and RX
+FIFOs, automatic transmission scheduling, framing error detection,
+and receive overrun protection.
 
 ## Specifications
 
@@ -11,10 +11,11 @@ incoming and outgoing data, and detects framing errors and RX overruns.
 |---|---|
 | System clock | 50 MHz |
 | Baud rate | 115200 |
-| Clocks per bit | 434 |
+| Clock cycles per bit | 434 |
 | Frame format | 8N1 |
 | Bit order | LSB first |
-| TX/RX FIFO depth | 16 bytes each |
+| TX FIFO | 16 x 8-bit |
+| RX FIFO | 16 x 8-bit |
 | Reset | Synchronous, active high |
 
 ## Architecture
@@ -31,19 +32,36 @@ flowchart LR
     H --> I[Host Read]
 ```
 
-## Implementation
+### UART Transmitter
 
-- **UART TX:** FSM-based transmitter that latches an 8-bit input
-  and generates the start, data, and stop bits.
-- **UART RX:** Two-flip-flop input synchronizer, midpoint sampling,
-  false-start rejection, and framing error detection.
-- **FIFO:** Parameterized synchronous FIFO with registered read
-  output, independent read/write pointers, and occupancy tracking.
-- **Controller:** Integrates both UART modules and FIFOs. A two-state
-  dispatcher accounts for the registered TX FIFO read latency before
-  starting transmission.
+- FSM-based start, data, and stop bit generation.
+- Input data latching at the start of transmission.
+- Busy and transmission completion signals.
+- Rejection of start requests during active transmission.
 
-Received bytes are automatically written to the RX FIFO.
+### UART Receiver
+
+- Two-flip-flop synchronizer for asynchronous serial input.
+- Midpoint sampling of incoming bits.
+- False-start rejection and framing error detection.
+- Recovery from invalid stop bits and stuck-low inputs.
+- Parameterized bit timing.
+
+### Synchronous FIFO
+
+- Parameterized data width and depth.
+- Independent read and write pointers.
+- Occupancy-based full and empty detection.
+- Simultaneous read and write support.
+- Overflow and underflow protection.
+- Registered read output.
+
+### Controller
+
+A two-state dispatcher coordinates TX FIFO reads with transmitter
+start requests, accounting for the registered FIFO read latency.
+
+Valid received bytes are automatically written to the RX FIFO.
 If the FIFO is full, the incoming byte is discarded and an
 overrun pulse is generated.
 
@@ -68,47 +86,78 @@ uart-controller/
 
 ## Verification
 
-Each module has a self-checking testbench. Integration is tested
-through serial loopback and independently generated UART frames.
+All five self-checking testbenches passed using Icarus Verilog.
 
-| Testbench | Coverage |
-|---|---|
-| TX | Bit timing, data latching, busy rejection, reset |
-| RX | All 256 byte values, false starts, framing errors, baud mismatch |
-| FIFO | Ordering, overflow, underflow, pointer wraparound, simultaneous reads/writes, 1000 randomized cycles |
-| Loopback | End-to-end transfer of all 256 byte values, reset recovery |
-| Controller | Burst transfers, FIFO saturation, overrun, framing errors, 512 randomized byte transfers, reset recovery |
+| Testbench | Coverage | Result |
+|---|---|---|
+| TX | 9 directed tests, exact bit timing, data latching, busy rejection, reset | PASS |
+| RX | All 256 byte values, false starts, framing errors, ±2% baud mismatch, reset | PASS |
+| FIFO | 12 tests, simultaneous operations, pointer wraparound, 1000 randomized cycles | PASS |
+| Loopback | All 256 byte values, transaction counts, idle stability, reset recovery | PASS |
+| Controller | 10 system-level tests, including 512 randomized byte transfers | PASS |
 
-The controller testbench contains 10 test scenarios.
-Randomized FIFO operations are checked against an independent
-reference model.
+The FIFO testbench uses an independent reference model to verify
+randomized read and write operations. The controller testbench
+uses a scoreboard to verify data integrity and ordering across
+randomized transmission bursts.
 
-## Simulation
+### System-Level Test Results
 
-Requires Icarus Verilog. Run the following from the repository root:
+```text
+TEST 1 PASSED: Reset verification
+TEST 2 PASSED: Single-byte transfer
+TEST 3 PASSED: Second-byte transfer
+TEST 4 PASSED: Burst transmission and ordering
+TEST 5 PASSED: TX overflow protection
+TEST 6 PASSED: RX FIFO full detection
+TEST 7 PASSED: RX overrun and recovery
+TEST 8 PASSED: Framing error and recovery
+TEST 9 PASSED: 512 randomized bytes
+TEST 10 PASSED: Reset during communication
+
+ALL UART CONTROLLER TESTS PASSED
+10/10 tests passed
+512 randomized bytes verified
+```
+
+## Running the Simulation
+
+Requires Icarus Verilog. Run the following commands from the
+repository root using PowerShell.
+
+Create the simulation directory:
 
 ```powershell
 New-Item -ItemType Directory -Force sim
 ```
 
+Compile the controller and system-level testbench:
+
 ```powershell
 iverilog -g2012 -Wall -s uart_controller_tb -o sim/uart_controller.vvp rtl/uart_tx.v rtl/uart_rx.v rtl/sync_fifo.v rtl/uart_controller.v tb/uart_controller_tb.v
 ```
+
+Run the simulation:
 
 ```powershell
 vvp sim/uart_controller.vvp
 ```
 
-## Limitations
+## Design Limitations
 
 - FIFO depth must be a power of two and at least two entries.
-- Writes to a full FIFO are rejected, even during a simultaneous read.
+- Writes to a full FIFO are rejected even during a simultaneous read.
+- Reads from an empty FIFO are rejected even during a simultaneous write.
 - Framing error and overrun outputs are single-clock pulses.
 - An empty TX FIFO does not necessarily indicate completed transmission.
-- Parity and hardware flow control are not implemented.
-- The design has been developed for functional simulation and has not
-  been validated on physical hardware.
+- Parity, configurable TX baud rate, and hardware flow control are not implemented.
+- Verification is simulation-based. FPGA implementation, synthesis,
+  and timing closure have not been performed.
 
 ## Tools
 
-Verilog, Icarus Verilog, GTKWave, VS Code, Git.
+- Verilog
+- Icarus Verilog
+- GTKWave
+- Visual Studio Code
+- Git and GitHub
